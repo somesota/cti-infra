@@ -86,7 +86,7 @@ Direct import without a draft: set `CONNECTOR_VALIDATE_BEFORE_IMPORT` to `"false
 | Upgrade of OpenCTI | Back up. Change the four `opencti/*` image tags together in `compose.yaml`: platform, worker and both connectors share one version. Then `make check`, `make up`. |
 | Backup | `make stop`. Copy the four volumes (section 3.5) and `secrets/opencti.env`. `make up`. |
 | Rotation of a secret | Edit `secrets/opencti.env`, then `make up`. `OPENCTI_ENCRYPTION_KEY` must not change once data exists. |
-| LAN access | Copy `compose.lan.example.yaml` to `compose.override.yaml` with the address of the host, set `OPENCTI_BASE_URL` in `.env` to the URL in use, then `make up`. |
+| LAN access | Copy `compose.lan.example.yaml` to `compose.override.yaml` with the address of the host, then `make up`. For generated links that use this address, also set `OPENCTI_BASE_URL` in `.env`. |
 
 ### 2.5 Troubleshooting
 
@@ -155,7 +155,7 @@ The settings are in `.env`. None is a secret.
 |---|---|---|
 | `STACK_NAME` | `somesota-opencti` | Compose project name. It names the containers and the volumes: a new value starts an empty stack. |
 | `OPENCTI_BIND_ADDRESS`, `OPENCTI_PORT` | `127.0.0.1`, `8080` | address and port of the platform on the host |
-| `OPENCTI_BASE_URL` | `http://127.0.0.1:8080` | URL opened by the users; it must match the address in the browser |
+| `OPENCTI_BASE_URL` | `http://127.0.0.1:8080` | URL that OpenCTI writes in the absolute links it generates: notification emails, SSO callbacks, the TAXII root, links to files. Login, the API and the tokens work at any address. |
 | `ELASTIC_MEMORY_GB` | `2` | Elasticsearch heap in GB. The container limit is 3.5 GB: a higher heap requires a higher `mem_limit`. |
 | `MITRE_ATTACK_VERSION` | `v20.1` | ATT&CK release imported by `connector-mitre` |
 

@@ -1,7 +1,7 @@
 # Optional: also publish OpenCTI on one LAN address, next to the loopback binding of compose.yaml.
 # Copy to compose.override.yaml (Compose loads it automatically) and set the address. Never 0.0.0.0:
 # this is plain HTTP; anything wider than a trusted LAN needs a reverse proxy with TLS in front.
-# Set OPENCTI_BASE_URL in .env to the URL people really open.
+# Optional: set OPENCTI_BASE_URL in .env to this address, so that the links OpenCTI generates use it.
 services:
   opencti-platform:
     ports:
