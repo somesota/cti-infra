@@ -1,4 +1,4 @@
-# somesota infra
+# cti infra
 
 Two Docker Compose stacks for malware analysis on one machine: an MWDB sample repository that triages every upload,
 and an OpenCTI knowledge base. Each stack is independent and driven by `make`. The analysis is static: no service
@@ -15,7 +15,7 @@ Requirements: Docker Engine with Compose v2, GNU make, Python 3 (standard librar
 `vm.max_map_count >= 262144`.
 
 ```bash
-git clone https://github.com/somesota/infra && cd infra
+git clone https://github.com/somesota/cti-infra && cd cti-infra
 make -C mwdb install
 make -C opencti install
 ```
@@ -65,12 +65,12 @@ No target removes a volume.
 | `opencti/` | `make queues`, `make counts` | Messages waiting for the worker; objects per type in the knowledge base. |
 | `opencti/` | `make attack` | Applies the ATT&CK release set in `.env`. |
 
-The full reference of a stack is its README.
+The full reference of a stack is its README. Section 3 details the commands for diagnosis, keys and updates.
 
 ### 2.3 Use with a cti-team workspace
 
 The stacks are the sample repository and the knowledge base of [cti-team](https://github.com/somesota/cti-team)
-(section 3.3). Three manual steps connect a workspace to them:
+(section 4.3). Three manual steps connect a workspace to them:
 
 | Connection | Step |
 |---|---|
@@ -84,12 +84,48 @@ The stacks are the sample repository and the knowledge base of [cti-team](https:
 | Extractor or unpacker in `modules/` | `make reload-modules`, in `mwdb/` | Every new upload is unpacked and its configuration extracted. |
 | STIX bundle in `reports/<Family>/stix/` | OpenCTI: Data > Import, then approval of the draft | The family is in the knowledge base. |
 
-## 3. Design
+## 3. Troubleshooting
 
-### 3.1 Repository layout
+Commands run from the folder of the stack. Each can be run again, and none removes a volume. The READMEs of the
+stacks list more symptoms (section 2.5).
+
+| Situation | Stack | Commands |
+|---|---|---|
+| **Diagnosis** | | |
+| See the state of the services | both | `make ps` |
+| Read the last log lines | both | `make logs` |
+| Validate the settings | both | `make check` |
+| Restart the stack | `mwdb/` | `make stop`, `make up`, `make up-workers` |
+| Restart the stack | `opencti/` | `make stop`, `make up` |
+| **Keys** | | |
+| Create a missing analyst key | both | `make analyst-key` |
+| Renew the analyst key | both | `make analyst-key ARGS=--renew`, then copy the line of `secrets/analyst.env` to the client |
+| Create the missing reporter key | `mwdb/` | `make reporter-key` |
+| Renew the reporter key | `mwdb/` | `make reporter-key ARGS=--renew`, `make up-workers` |
+| A key target cannot log in | `mwdb/` | The admin password was changed in MWDB: create the key in the web interface and write it to the file of `secrets/` |
+| Rotate an OpenCTI secret | `opencti/` | Edit `secrets/opencti.env`, `make up`. Never change `OPENCTI_ENCRYPTION_KEY` |
+| **Karton services** | | |
+| Apply a new or changed YARA rule | `mwdb/` | `make yara-check`, `make yara` |
+| Apply a new or changed extractor or unpacker | `mwdb/` | `make reload-modules` |
+| Apply a change of `MODULES_DIR` or `LAB_ORG` | `mwdb/` | `make yara`, `make up-workers` |
+| Update the source of a lab service | `mwdb/` | Bump its image tag in `compose.yaml`, `make lint`, `make build`, `make test`, `make up-workers` |
+| Update a Python dependency of a lab service | `mwdb/` | Change its version in `pyproject.toml`, `make lock`, then the row above |
+| Update an upstream image | `mwdb/` | Change its tag in `compose.yaml`, `make check`, `make up`, `make up-workers` |
+| `karton-yara` restarts: missing rules file | `mwdb/` | `make yara` |
+| A service restarts after a module change | `mwdb/` | `make logs` shows the module error: correct or remove the module, `make reload-modules` |
+| **OpenCTI** | | |
+| `vm.max_map_count` is too low | `opencti/` | `sudo sysctl -w vm.max_map_count=262144`, `make up` |
+| Follow the ATT&CK import | `opencti/` | `make queues` (finished at 0), `make counts` |
+| An uploaded file gives no draft | `opencti/` | `make ps`, `make logs`: `connector-import-file-stix` must be running |
+
+A renewed key replaces the previous one at once, in a file of `secrets/` with mode 600. It is never printed.
+
+## 4. Design
+
+### 4.1 Repository layout
 
 ```
-infra/
+cti-infra/
 ├── mwdb/        MWDB + Karton stack: compose.yaml, Makefile, scripts/, services/ (source of the four lab images)
 ├── opencti/     OpenCTI stack: compose.yaml, Makefile, scripts/
 └── LICENSE      MIT License
@@ -98,27 +134,27 @@ infra/
 A stack folder is self-contained: its compose file, its Makefile, its settings and its secrets. No file is shared
 between stacks, and no stack depends on the other at run time.
 
-### 3.2 Branches
+### 4.2 Branches
 
 | Branch | Content |
 |---|---|
 | `main` | Published state: the two stacks above. |
 | `development` | Work in progress on the two stacks, merged into `main` when verified. |
 
-### 3.3 Relation to cti-team
+### 4.3 Relation to cti-team
 
 The stacks run alone. They were built for [cti-team](https://github.com/somesota/cti-team), a lab in which an AI
 assistant analyses malware under the control of an analyst. The lab keeps its data in a workspace folder and uses the
 two stacks as platforms.
 
 ```
-   cti-team  ──creates──▶  workspace  ◀──reads and feeds──▶  infra (MWDB, OpenCTI)
+   cti-team  ──creates──▶  workspace  ◀──reads and feeds──▶  cti-infra (MWDB, OpenCTI)
    the method              the data                           the platforms
 ```
 
 No link between a workspace and the stacks is automatic: section 2.3 lists the steps.
 
-### 3.4 Conventions
+### 4.4 Conventions
 
 - **Settings and secrets.** Settings are in `.env`, secrets in `secrets/*.env` with mode 600. Both are outside git.
   No secret is a command argument or a value in a compose file.
@@ -130,7 +166,7 @@ No link between a workspace and the stacks is automatic: section 2.3 lists the s
 - **Content.** Rules and modules are code that the MWDB services import and run: they are reviewed before they are
   placed in the content folder.
 
-### 3.5 Licence and credits
+### 4.5 Licence and credits
 
 This repository is under the MIT License (`LICENSE`). The licence covers what is written here: the
 compose files, the Makefiles, the scripts and the four `somesota/karton-*` services. Every other component is an
