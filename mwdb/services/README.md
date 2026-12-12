@@ -17,7 +17,7 @@ The image tags are defined in `../compose.yaml` only.
 
 ## 2. Commands
 
-All commands run from `infra/mwdb`.
+All commands run from `cti-infra/mwdb`.
 
 ### 2.1 Build and test
 

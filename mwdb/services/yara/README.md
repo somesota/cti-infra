@@ -35,7 +35,7 @@ token must never be copied into this folder or the image.
 
 ## Tests
 
-Run the tests with `make test`, from `infra/mwdb`.
+Run the tests with `make test`, from `cti-infra/mwdb`.
 
 ## Troubleshooting
 

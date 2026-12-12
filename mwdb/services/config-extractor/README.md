@@ -66,7 +66,7 @@ For each sample the library runs every module whose rule matches, in its environ
 
 ## Commands
 
-From `infra/mwdb`:
+From `cti-infra/mwdb`:
 
 | Command | Action |
 |---|---|

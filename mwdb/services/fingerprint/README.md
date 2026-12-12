@@ -10,6 +10,6 @@ richpvhash, TLSH and the PE section table, and sends them to MWDB as attributes 
 | `pyproject.toml`, `uv.lock` | the Karton service: `karton-core` and the tool of `src/` as a local dependency; version and hash of every package |
 | `tests/test_karton_fingerprint.py` | 5 tests, no network, no sample |
 
-Run the tests with `make test`, from `infra/mwdb`.
+Run the tests with `make test`, from `cti-infra/mwdb`.
 
 A sample larger than `MAX_SAMPLE_MB` megabytes (default 100, set from `MWDB_MAX_UPLOAD_MB`) is skipped.
