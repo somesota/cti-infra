@@ -1,0 +1,9 @@
+# Context of this build is this folder only; keep local files out of it.
+.env
+*.env
+.git
+*.md
+*.bak.*
+__pycache__/
+tests/
+.venv/

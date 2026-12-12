@@ -1,0 +1,22 @@
+# secrets and local settings
+.env
+*.env
+!**/config/*.env
+**/secrets/*
+!**/secrets/.gitkeep
+compose.override.yaml
+# generated state
+**/yara-compiled/*
+!**/yara-compiled/.gitkeep
+*.yarc
+# never data
+samples/
+*.sql.gz
+*.tar.gz
+*.tgz
+*.log
+*.bak.*
+__pycache__/
+.venv/
+# change logs stay local
+CHANGELOG*

@@ -1,0 +1,436 @@
+# MWDB (mwdb-core) with a minimal Karton: broker (karton-system, karton-redis, karton-minio), karton-classifier,
+# karton-mwdb-reporter, and the lab services karton-fingerprint, karton-yara, karton-unpacker and karton-config-extractor
+# (the last two are one engine, services/config-extractor). No dashboard, no sandbox: nothing here ever runs a sample.
+#
+# Settings (no secret): .env, from .env.example.           Secrets: secrets/*.env, mode 600, made by scripts/generate_env.py.
+# Content (never committed): MODULES_DIR holds extractors/, unpackers/ and yara/, mounted read-only. Default: ./modules.
+# Start in two steps (README): 1) make up    2) fill secrets/reporter.env, then make up-workers
+name: ${STACK_NAME:-somesota-mwdb}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Hardening shared by the Karton workers (they only parse sample bytes, never execute them).
+x-karton-worker: &karton-worker
+  restart: unless-stopped
+  user: "65534:65534"
+  read_only: true
+  tmpfs: ["/tmp:size=128m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [karton_internal]
+  logging: *default-logging
+
+services:
+  mwdb-postgres:
+    image: postgres:17.2
+    restart: unless-stopped
+    env_file: secrets/mwdb.env
+    environment:
+      POSTGRES_DB: mwdb
+      POSTGRES_USER: mwdb
+      # POSTGRES_PASSWORD comes from secrets/mwdb.env
+    volumes:
+      - mwdb_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mwdb -d mwdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    logging: *default-logging
+
+  mwdb-redis:
+    image: redis:8.10.1
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    cap_drop: [ALL]
+    cap_add: [SETPCAP, SETUID, SETGID, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *default-logging
+
+  # Karton queue and task state. Separate from mwdb-redis (which keeps no data) so that queues survive a restart.
+  karton-redis:
+    image: redis:8.10.1
+    restart: unless-stopped
+    env_file: secrets/karton.env
+    # The password comes from the environment (secrets/karton.env), never from this file. redis-server takes it from a
+    # configuration file written at start on a tmpfs, not from an argument: arguments are visible in `ps` and `docker top`
+    # (printf is a shell builtin, so the password is in no argument list at any time).
+    command:
+      - sh
+      - -c
+      # sh -c bypasses the image entrypoint, so fix /data ownership and drop to the redis user here.
+      - >-
+        umask 077
+        && printf 'requirepass "%s"\n' "$$KARTON_REDIS_PASSWORD" > /run/redis/redis.conf
+        && chown redis /data /run/redis/redis.conf
+        && exec setpriv --reuid redis --regid redis --clear-groups
+        redis-server /run/redis/redis.conf --save "" --appendonly yes
+    tmpfs: ["/run/redis:size=64k,mode=0755"]
+    volumes:
+      - karton_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$KARTON_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [karton_internal]
+    cap_drop: [ALL]
+    cap_add: [SETPCAP, SETUID, SETGID, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *default-logging
+
+  # S3 storage for Karton resources (sample bytes in transit). Web console off, no host port.
+  karton-minio:
+    # Silo: the MinIO fork maintained by PGSTY, the image OpenCTI's own compose file uses. The minio/minio images are no
+    # longer served by Docker Hub. Same settings, same command, same data format: a volume written by MinIO is read as is.
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    restart: unless-stopped
+    env_file: secrets/karton.env
+    environment:
+      MINIO_BROWSER: "off"
+    command: ["server", "/data"]
+    volumes:
+      - karton_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [karton_internal]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *default-logging
+
+  karton-system:
+    <<: *karton-worker
+    image: certpl/karton-system:v6.1.0
+    command: ["--setup-bucket"]
+    env_file: secrets/karton.env
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+    depends_on:
+      karton-redis:
+        condition: service_healthy
+      karton-minio:
+        condition: service_healthy
+    # The image has no healthcheck: this only proves the service process is still PID 1.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'karton-system' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 256m
+
+  karton-classifier:
+    <<: *karton-worker
+    image: certpl/karton-classifier:v2.2.0
+    env_file: secrets/karton.env
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+    depends_on:
+      karton-system:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'karton-classifier' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 512m
+
+  # Step 2 only: needs the API key of a MWDB user (secrets/reporter.env). Profile "reporter" keeps it off until then.
+  karton-mwdb-reporter:
+    <<: *karton-worker
+    image: certpl/karton-mwdb-reporter:v1.3.0
+    profiles: ["reporter"]
+    env_file: [secrets/karton.env, secrets/reporter.env]
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      KARTON_MWDB_API_URL: http://mwdb:8080/api
+    depends_on:
+      karton-system:
+        condition: service_healthy
+      mwdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'karton-mwdb-reporter' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 512m
+
+  # Fingerprints (imphash, authentihash, richhash, richpvhash, tlsh, pe_sections) of classified executables. Same profile as the
+  # reporter: a result task with no reporter bound is dropped by karton-system, so the two start together (step 2).
+  karton-fingerprint:
+    <<: *karton-worker
+    image: somesota/karton-fingerprint:1.2.2
+    build:
+      context: ./services/fingerprint
+    profiles: ["reporter"]
+    env_file: secrets/karton.env
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
+      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+    # Room for a sample in /tmp plus its in-memory copy.
+    tmpfs: ["/tmp:size=160m,mode=1777"]
+    depends_on:
+      karton-system:
+        condition: service_healthy
+      karton-mwdb-reporter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'karton_fingerprint' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 1g
+
+  # YARA classification of runnable/dump/document/script samples. The rules are NOT in the image: scripts/compile-yara.sh
+  # compiles MODULES_DIR/yara with this same image into ./yara-compiled/rules.yarc (mounted read-only), then restarts the service.
+  karton-yara:
+    <<: *karton-worker
+    image: somesota/karton-yara:1.3.2
+    build:
+      context: ./services/yara
+    profiles: ["reporter"]
+    env_file: secrets/karton.env
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
+      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      KARTON_YARA_RULES: /compiled/rules.yarc
+      KARTON_YARA_TIMEOUT_SECONDS: "60"
+    volumes:
+      - ${YARA_COMPILED_DIR:-./yara-compiled}:/compiled:ro
+    # Room for a sample in /tmp.
+    tmpfs: ["/tmp:size=160m,mode=1777"]
+    depends_on:
+      karton-system:
+        condition: service_healthy
+      karton-mwdb-reporter:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'karton_yara' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 1g
+
+  # Unpacker service: the same service file and Dockerfile as karton-config-extractor (target "unpacker": plus upx and
+  # innoextract), ROLE=unpacker. The modules are NOT in the image: MODULES_DIR/unpackers is mounted read-only (a new module
+  # = its folder + `make reload-modules`, no rebuild). Static only: modules read bytes; upx -d and innoextract decompress
+  # into /tmp (tmpfs, noexec); nothing is ever run. A child goes back to karton-classifier as a raw sample with its parent,
+  # extraction_level+1 and unpack_chain. Per-module limits: UNPACKER_<NAME>_* in config/unpacker-limits.env.
+  karton-unpacker:
+    <<: *karton-worker
+    image: somesota/karton-unpacker:1.2.1
+    build:
+      context: ./services/config-extractor
+      target: unpacker
+    profiles: ["reporter"]
+    env_file: [secrets/karton.env, config/unpacker-limits.env]
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      KARTON_IDENTITY: karton.unpacker
+      ROLE: unpacker
+      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
+      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      CONFIG_EXTRACTOR_DIRS: /unpackers/${LAB_ORG:-somesota}
+      # The library builds the modules' virtual environments in /work with uv at every start (needs the package index,
+      # hence the egress network; the download cache is kept in the volume).
+      CONFIG_EXTRACTOR_WORK_DIR: /work
+      UV_CACHE_DIR: /work/uv-cache
+      CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "300"
+      UNPACKER_MAX_DEPTH: "3"
+      UNPACKER_MAX_INPUT_BYTES: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+      UNPACKER_MAX_CHILD_BYTES: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+    init: true
+    networks: [karton_internal, egress]
+    volumes:
+      - ${MODULES_DIR:-./modules}/unpackers:/unpackers:ro
+      - karton_unpacker_work:/work
+    # Input (Karton download) + the library's copy + the module's copy + children (128 MB total cap) + innoextract output.
+    tmpfs: ["/tmp:size=512m,mode=1777,noexec,nosuid,nodev"]
+    pids_limit: 256
+    cpus: 2
+    depends_on:
+      karton-system:
+        condition: service_healthy
+      karton-mwdb-reporter:
+        condition: service_healthy
+    healthcheck:
+      # The service writes /tmp/ready once its modules are loaded (environments built).
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
+    mem_limit: 1536m
+
+  # Config extractor: thin Karton wrapper of configextractor-py (services/config-extractor). The modules are NOT in the image:
+  # MODULES_DIR/extractors is mounted read-only (a new module = its folder + `make reload-modules`, no rebuild). Static only:
+  # modules are called with the file bytes. One config task per result; family = CONFIG_EXTRACTOR_FAMILY_PREFIX + the family
+  # of the MACO class. The reporter turns the family into the tags ripped:<family> and <family> (MWDB lowercases tags).
+  karton-config-extractor:
+    <<: *karton-worker
+    # Egress: this service may reach the internet to resolve dead drops hosted on legitimate
+    # services (Google Drive, Pinterest). It keeps karton_internal (broker: redis/minio) and adds the `egress` bridge.
+    # Risk: it parses UNTRUSTED samples, so egress is a real exposure. Compensating controls: the resolver allowlists legit
+    # dead-drop hosts in code (LEGIT_DEAD_DROP_HOSTS) and is opt-in, read_only/cap_drop/no-new-privileges still apply, and no
+    # worker but karton-unpacker joins this network. Harden further with an allowlist egress proxy if you wire auto-resolution (see README).
+    networks: [karton_internal, egress]
+    image: somesota/karton-config-extractor:1.3.1
+    build:
+      context: ./services/config-extractor
+      target: extractor
+    profiles: ["reporter"]
+    env_file: secrets/karton.env
+    environment:
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      KARTON_IDENTITY: karton.config-extractor
+      ROLE: extractor
+      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
+      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      CONFIG_EXTRACTOR_DIRS: /extractors/${LAB_ORG:-somesota}
+      # The library builds the modules' virtual environments in /work with uv at every start (needs the package index).
+      CONFIG_EXTRACTOR_WORK_DIR: /work
+      UV_CACHE_DIR: /work/uv-cache
+      CONFIG_EXTRACTOR_FAMILY_PREFIX: "${CONFIG_EXTRACTOR_FAMILY_PREFIX-config:}"
+      # Dead-drop auto-resolution: the run() path of a lab extractor that found a dead drop
+      # hosted on an allowlisted legit service (LEGIT_DEAD_DROP_HOSTS in the parser) fetches it over the `egress` network
+      # and adds the live C2. Best-effort: a failed/refused fetch leaves the static config untouched. Off unless "1", so
+      # by-hand maco and tests never beacon. Needs the egress network (above); keep it off on any no-egress deployment.
+      CONFIG_EXTRACTOR_RESOLVE_DEAD_DROPS: "1"
+      CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "30"
+    init: true
+    volumes:
+      - ${MODULES_DIR:-./modules}/extractors:/extractors:ro
+      - karton_extractor_work:/work
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    pids_limit: 256
+    cpus: 2
+    depends_on:
+      karton-system:
+        condition: service_healthy
+      karton-mwdb-reporter:
+        condition: service_healthy
+    healthcheck:
+      # The service writes /tmp/ready once its modules are loaded (environments built).
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
+    mem_limit: 1536m
+
+  mwdb:
+    image: certpl/mwdb:v2.18.0
+    restart: unless-stopped
+    env_file: [secrets/mwdb.env, secrets/karton.env]
+    environment:
+      MWDB_ENABLE_KARTON: "1"
+      MWDB_ENABLE_REGISTRATION: "0"
+      MWDB_ENABLE_RATE_LIMIT: "1"
+      MWDB_REDIS_URI: redis://mwdb-redis/
+      # Upload limit in bytes (MWDB_MAX_UPLOAD_MB megabytes). mwdb-web (nginx) applies the same value: a larger request
+      # is refused by both.
+      MWDB_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+      # Karton client settings (karton-core reads KARTON_<SECTION>_<KEY>); secrets come from secrets/karton.env
+      KARTON_REDIS_HOST: karton-redis
+      KARTON_S3_ADDRESS: http://karton-minio:9000
+      KARTON_S3_BUCKET: karton
+      # MWDB_SECRET_KEY, MWDB_POSTGRES_URI, MWDB_ADMIN_* and MWDB_BASE_URL come from secrets/mwdb.env
+    depends_on:
+      mwdb-postgres:
+        condition: service_healthy
+      mwdb-redis:
+        condition: service_healthy
+      karton-redis:
+        condition: service_healthy
+      karton-system:
+        condition: service_healthy
+    networks: [default, karton_internal]
+    volumes:
+      - mwdb_uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/api/ping', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 10
+      start_period: 40s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    logging: *default-logging
+
+  mwdb-web:
+    image: certpl/mwdb-web:v2.18.0
+    restart: unless-stopped
+    environment:
+      PROXY_BACKEND_URL: http://mwdb:8080
+      # Same limit as MWDB_MAX_UPLOAD_SIZE of the mwdb service, in bytes.
+      NGINX_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+    depends_on:
+      mwdb:
+        condition: service_healthy
+    ports:
+      # Loopback by default. To also listen on a LAN address, use compose.lan.example.yaml (never 0.0.0.0).
+      - "${MWDB_BIND_ADDRESS:-127.0.0.1}:${MWDB_WEB_PORT:-8081}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ -o /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *default-logging
+
+networks:
+  # No route to the outside: Karton services cannot reach the internet. Only mwdb is also on the default network.
+  karton_internal:
+    internal: true
+  # Internet egress, NOT internal. Only karton-config-extractor and karton-unpacker join it: uv installs the dependencies of
+  # their modules at start, and a lab extractor may resolve a dead drop. The other workers keep no route out.
+  egress:
+    driver: bridge
+
+volumes:
+  mwdb_postgres_data:
+  mwdb_uploads:
+  karton_redis_data:
+  karton_minio_data:
+  karton_extractor_work:
+  karton_unpacker_work:

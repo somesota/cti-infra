@@ -1,0 +1,25 @@
+# Project file of the tool. The tool does not depend on Karton and is usable on its own: see README.md.
+[project]
+name = "yara-classifier"
+description = "YARA rule tool: Malpedia download, compilation of a rules folder, scan of files"
+dynamic = ["version"]  # read from VERSION in yara_classifier.py
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "yara-python==4.5.4",  # compiled rules are loaded by the version that compiled them
+    "requests==2.34.2",  # Malpedia download
+]
+
+[project.scripts]
+yara-classifier = "yara_classifier:main"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "yara_classifier.py"
+pattern = "^VERSION = (?P<version>\\d+)"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["yara_classifier.py"]

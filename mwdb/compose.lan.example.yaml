@@ -1,0 +1,7 @@
+# Optional: also publish MWDB on one LAN address, next to the loopback binding of compose.yaml.
+# Copy to compose.override.yaml (Compose loads it automatically) and set the address. Never 0.0.0.0:
+# MWDB has no TLS here; anything wider than a trusted LAN needs a reverse proxy with TLS in front.
+services:
+  mwdb-web:
+    ports:
+      - "192.0.2.10:${MWDB_WEB_PORT:-8081}:80"   # replace 192.0.2.10 with this host's LAN address

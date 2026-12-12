@@ -1,0 +1,11 @@
+# Default dependencies of a module folder that has no requirements.txt of its own.
+# The service installs them, with maco-extractor, into the folder's virtual environment at start.
+# A folder that needs something else carries its own requirements.txt (pin the versions).
+yara-python==4.5.4
+pycryptodome==4.5.0
+pycryptodomex==3.24.2
+capstone==5.0.9
+requests==2.34.2
+dnfile==0.18.0
+netstruct==1.1.2
+pefile==2024.8.26
