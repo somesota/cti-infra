@@ -14,9 +14,9 @@ dry_run=0
 read -r modules_dir lab_org image compiled_dir < <(docker compose --profile reporter config --format json | python3 -I -c '
 import json, sys
 services = json.load(sys.stdin)["services"]
-unpacker, yara = services["karton-unpacker"], services["karton-yara"]
-print(unpacker["volumes"][0]["source"].rsplit("/unpackers", 1)[0],
-      unpacker["environment"]["CONFIG_EXTRACTOR_DIRS"].rsplit("/", 1)[1],
+extractor, yara = services["karton-config-extractor"], services["karton-yara"]
+print(extractor["volumes"][0]["source"].rsplit("/extractors", 1)[0],
+      extractor["environment"]["CONFIG_EXTRACTOR_DIRS"].rsplit("/", 1)[1],
       yara["image"], yara["volumes"][0]["source"])')
 [ -d "$modules_dir/yara" ] || { echo "no rules folder: $modules_dir/yara" >&2; exit 2; }
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT

@@ -1,9 +1,9 @@
 # MWDB (mwdb-core) with a minimal Karton: broker (karton-system, karton-redis, karton-minio), karton-classifier,
-# karton-mwdb-reporter, and the lab services karton-fingerprint, karton-yara, karton-unpacker and karton-config-extractor
-# (the last two are one engine, services/config-extractor). No dashboard, no sandbox: nothing here ever runs a sample.
+# karton-mwdb-reporter, and the lab services karton-fingerprint, karton-yara and karton-config-extractor
+# (extraction and unpacking, services/config-extractor). No dashboard, no sandbox: nothing here ever runs a sample.
 #
 # Settings (no secret): .env, from .env.example.           Secrets: secrets/*.env, mode 600, made by scripts/generate_env.py.
-# Content (never committed): MODULES_DIR holds extractors/, unpackers/ and yara/, mounted read-only. Default: ./modules.
+# Content (never committed): MODULES_DIR holds extractors/ and yara/, mounted read-only. Default: ./modules.
 # Start in two steps (README): 1) make up    2) fill secrets/reporter.env, then make up-workers
 name: ${STACK_NAME:-somesota-mwdb}
 
@@ -155,7 +155,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
-    mem_limit: 512m
+    # The classifier reads the whole sample into memory: sized for MWDB_MAX_UPLOAD_MB=1000.
+    mem_limit: 3g
 
   # Step 2 only: needs the API key of a MWDB user (secrets/reporter.env). Profile "reporter" keeps it off until then.
   karton-mwdb-reporter:
@@ -194,8 +195,8 @@ services:
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
-      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
-      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
     # Room for a sample in /tmp plus its in-memory copy.
     tmpfs: ["/tmp:size=160m,mode=1777"]
     depends_on:
@@ -224,8 +225,8 @@ services:
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
-      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
-      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
       KARTON_YARA_RULES: /compiled/rules.yarc
       KARTON_YARA_TIMEOUT_SECONDS: "60"
     volumes:
@@ -245,85 +246,34 @@ services:
       start_period: 30s
     mem_limit: 1g
 
-  # Unpacker service: the same service file and Dockerfile as karton-config-extractor (target "unpacker": plus upx and
-  # innoextract), ROLE=unpacker. The modules are NOT in the image: MODULES_DIR/unpackers is mounted read-only (a new module
-  # = its folder + `make reload-modules`, no rebuild). Static only: modules read bytes; upx -d and innoextract decompress
-  # into /tmp (tmpfs, noexec); nothing is ever run. A child goes back to karton-classifier as a raw sample with its parent,
-  # extraction_level+1 and unpack_chain. Per-module limits: UNPACKER_<NAME>_* in config/unpacker-limits.env.
-  karton-unpacker:
-    <<: *karton-worker
-    image: somesota/karton-unpacker:1.2.1
-    build:
-      context: ./services/config-extractor
-      target: unpacker
-    profiles: ["reporter"]
-    env_file: [secrets/karton.env, config/unpacker-limits.env]
-    environment:
-      KARTON_REDIS_HOST: karton-redis
-      KARTON_S3_ADDRESS: http://karton-minio:9000
-      KARTON_S3_BUCKET: karton
-      KARTON_IDENTITY: karton.unpacker
-      ROLE: unpacker
-      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
-      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
-      CONFIG_EXTRACTOR_DIRS: /unpackers/${LAB_ORG:-somesota}
-      # The library builds the modules' virtual environments in /work with uv at every start (needs the package index,
-      # hence the egress network; the download cache is kept in the volume).
-      CONFIG_EXTRACTOR_WORK_DIR: /work
-      UV_CACHE_DIR: /work/uv-cache
-      CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "300"
-      UNPACKER_MAX_DEPTH: "3"
-      UNPACKER_MAX_INPUT_BYTES: "${MWDB_MAX_UPLOAD_MB:-100}000000"
-      UNPACKER_MAX_CHILD_BYTES: "${MWDB_MAX_UPLOAD_MB:-100}000000"
-    init: true
-    networks: [karton_internal, egress]
-    volumes:
-      - ${MODULES_DIR:-./modules}/unpackers:/unpackers:ro
-      - karton_unpacker_work:/work
-    # Input (Karton download) + the library's copy + the module's copy + children (128 MB total cap) + innoextract output.
-    tmpfs: ["/tmp:size=512m,mode=1777,noexec,nosuid,nodev"]
-    pids_limit: 256
-    cpus: 2
-    depends_on:
-      karton-system:
-        condition: service_healthy
-      karton-mwdb-reporter:
-        condition: service_healthy
-    healthcheck:
-      # The service writes /tmp/ready once its modules are loaded (environments built).
-      test: ["CMD", "test", "-f", "/tmp/ready"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 300s
-    mem_limit: 1536m
-
-  # Config extractor: thin Karton wrapper of configextractor-py (services/config-extractor). The modules are NOT in the image:
+  # Config extractor: thin Karton wrapper of configextractor-py (services/config-extractor). It runs the extractors and
+  # the unpackers: a module may give a configuration, children, or both. The modules are NOT in the image:
   # MODULES_DIR/extractors is mounted read-only (a new module = its folder + `make reload-modules`, no rebuild). Static only:
-  # modules are called with the file bytes. One config task per result; family = CONFIG_EXTRACTOR_FAMILY_PREFIX + the family
-  # of the MACO class. The reporter turns the family into the tags ripped:<family> and <family> (MWDB lowercases tags).
+  # modules are called with the file bytes; upx -d and innoextract decompress into /tmp (tmpfs, noexec); nothing is ever run.
+  # Configuration: one config task per result; family = CONFIG_EXTRACTOR_FAMILY_PREFIX + the family of the MACO class. The
+  # reporter turns the family into the tags ripped:<family> and <family> (MWDB lowercases tags).
+  # Unpacking: a child goes back to karton-classifier as a raw sample with its parent, extraction_level+1 and unpack_chain;
+  # no child of a sample at UNPACKER_MAX_DEPTH. Per-module limits: UNPACKER_<NAME>_* in config/unpacker-limits.env.
   karton-config-extractor:
     <<: *karton-worker
     # Egress: this service may reach the internet to resolve dead drops hosted on legitimate
     # services (Google Drive, Pinterest). It keeps karton_internal (broker: redis/minio) and adds the `egress` bridge.
     # Risk: it parses UNTRUSTED samples, so egress is a real exposure. Compensating controls: the resolver allowlists legit
     # dead-drop hosts in code (LEGIT_DEAD_DROP_HOSTS) and is opt-in, read_only/cap_drop/no-new-privileges still apply, and no
-    # worker but karton-unpacker joins this network. Harden further with an allowlist egress proxy if you wire auto-resolution (see README).
+    # other worker joins this network. Harden further with an allowlist egress proxy if you wire auto-resolution (see README).
     networks: [karton_internal, egress]
-    image: somesota/karton-config-extractor:1.3.1
+    image: somesota/karton-config-extractor:2.0.0
     build:
       context: ./services/config-extractor
-      target: extractor
     profiles: ["reporter"]
-    env_file: secrets/karton.env
+    env_file: [secrets/karton.env, config/unpacker-limits.env]
     environment:
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
       KARTON_IDENTITY: karton.config-extractor
-      ROLE: extractor
-      # Samples above the upload limit are skipped (MWDB_MAX_UPLOAD_MB megabytes, the limit of nginx and of MWDB).
-      MAX_SAMPLE_MB: "${MWDB_MAX_UPLOAD_MB:-100}"
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
       CONFIG_EXTRACTOR_DIRS: /extractors/${LAB_ORG:-somesota}
       # The library builds the modules' virtual environments in /work with uv at every start (needs the package index).
       CONFIG_EXTRACTOR_WORK_DIR: /work
@@ -334,12 +284,17 @@ services:
       # and adds the live C2. Best-effort: a failed/refused fetch leaves the static config untouched. Off unless "1", so
       # by-hand maco and tests never beacon. Needs the egress network (above); keep it off on any no-egress deployment.
       CONFIG_EXTRACTOR_RESOLVE_DEAD_DROPS: "1"
-      CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "30"
+      # Per module and per sample. Sized for the unpackers; an extractor ends long before.
+      CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "300"
+      UNPACKER_MAX_DEPTH: "3"
+      UNPACKER_MAX_INPUT_BYTES: "${MAX_SAMPLE_MB:-100}000000"
+      UNPACKER_MAX_CHILD_BYTES: "${MAX_SAMPLE_MB:-100}000000"
     init: true
     volumes:
       - ${MODULES_DIR:-./modules}/extractors:/extractors:ro
       - karton_extractor_work:/work
-    tmpfs: ["/tmp:size=256m,mode=1777"]
+    # Input (Karton download) + the library's copy + the module's copy + children (128 MB total cap) + innoextract output.
+    tmpfs: ["/tmp:size=512m,mode=1777,noexec,nosuid,nodev"]
     pids_limit: 256
     cpus: 2
     depends_on:
@@ -367,7 +322,9 @@ services:
       MWDB_REDIS_URI: redis://mwdb-redis/
       # Upload limit in bytes (MWDB_MAX_UPLOAD_MB megabytes). mwdb-web (nginx) applies the same value: a larger request
       # is refused by both.
-      MWDB_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+      MWDB_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-1000}000000"
+      # gunicorn stops a worker that spends more than 30 s on a request by default: too short to hash and store a large upload.
+      GUNICORN_CMD_ARGS: "--timeout 900"
       # Karton client settings (karton-core reads KARTON_<SECTION>_<KEY>); secrets come from secrets/karton.env
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
@@ -402,7 +359,10 @@ services:
     environment:
       PROXY_BACKEND_URL: http://mwdb:8080
       # Same limit as MWDB_MAX_UPLOAD_SIZE of the mwdb service, in bytes.
-      NGINX_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-100}000000"
+      NGINX_MAX_UPLOAD_SIZE: "${MWDB_MAX_UPLOAD_MB:-1000}000000"
+    volumes:
+      # The image's site template plus longer proxy timeouts, for large uploads.
+      - ./config/mwdb-web.conf.template:/etc/nginx/templates/default.conf.template:ro
     depends_on:
       mwdb:
         condition: service_healthy
@@ -422,8 +382,8 @@ networks:
   # No route to the outside: Karton services cannot reach the internet. Only mwdb is also on the default network.
   karton_internal:
     internal: true
-  # Internet egress, NOT internal. Only karton-config-extractor and karton-unpacker join it: uv installs the dependencies of
-  # their modules at start, and a lab extractor may resolve a dead drop. The other workers keep no route out.
+  # Internet egress, NOT internal. Only karton-config-extractor joins it: uv installs the dependencies of
+  # its modules at start, and a lab extractor may resolve a dead drop. The other workers keep no route out.
   egress:
     driver: bridge
 
@@ -433,4 +393,3 @@ volumes:
   karton_redis_data:
   karton_minio_data:
   karton_extractor_work:
-  karton_unpacker_work:

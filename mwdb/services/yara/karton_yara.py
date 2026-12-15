@@ -12,7 +12,7 @@ from karton.core import Karton, Task
 
 import yara_classifier
 
-# Larger samples are skipped. Same value as the upload limit of the stack; the tmpfs of the container is sized for it.
+# Larger samples are skipped. MAX_SAMPLE_MB of the stack (.env); the tmpfs of the container is sized for it.
 MAX_SAMPLE_BYTES = int(os.environ.get("MAX_SAMPLE_MB", "100")) * 1_000_000
 TEMP_DIRECTORY = "/tmp"
 MAX_MATCHES = 50  # a generic rule set can hit dozens of weak rules on one file; cap what is written to MWDB

@@ -25,8 +25,8 @@ env: ## create .env from the example and the secret files (never overwrites)
 check: ## validate the compose file with your settings
 	@$(WORKERS) config --quiet && echo "compose file valid"
 
-build: ## build the four lab images
-	$(WORKERS) build karton-fingerprint karton-yara karton-unpacker karton-config-extractor
+build: ## build the three lab images
+	$(WORKERS) build karton-fingerprint karton-yara karton-config-extractor
 
 up: ## step 1: MWDB, broker, classifier
 	$(COMPOSE) up -d --wait
@@ -47,7 +47,7 @@ ps: ## state of every service
 	@$(WORKERS) ps
 
 logs: ## last lines of the lab services
-	@$(WORKERS) logs --tail 30 karton-fingerprint karton-yara karton-unpacker karton-config-extractor
+	@$(WORKERS) logs --tail 30 karton-fingerprint karton-yara karton-config-extractor
 
 test: ## run the tests of the three build folders inside their images (the extraction tests need the package index)
 	$(HARDENED) --network none --tmpfs /tmp $(call TESTS,fingerprint) $(call IMAGE,karton-fingerprint) -B /t/test_karton_fingerprint.py

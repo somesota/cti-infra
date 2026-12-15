@@ -1,6 +1,6 @@
 # Lab Karton services
 
-Source of the four services built by this stack, in three build folders. Each service is a Karton wrapper around an
+Source of the three services built by this stack, one build folder each. Each service is a Karton wrapper around an
 independent tool: it receives tasks from `karton-classifier`, reads the sample as bytes, and sends a task that `karton-mwdb-reporter`
 writes to MWDB. The stack is documented in [../README.md](../README.md).
 
@@ -10,8 +10,7 @@ writes to MWDB. The stack is documented in [../README.md](../README.md).
 |---|---|---|---|
 | `fingerprint/` | `karton-fingerprint` | `somesota/karton-fingerprint` | [README](fingerprint/README.md) |
 | `yara/` | `karton-yara` | `somesota/karton-yara` | [README](yara/README.md) |
-| `config-extractor/` | `karton-config-extractor` (build target `extractor`) | `somesota/karton-config-extractor` | [README](config-extractor/README.md) |
-| `config-extractor/` | `karton-unpacker` (build target `unpacker`) | `somesota/karton-unpacker` | [README](config-extractor/README.md) |
+| `config-extractor/` | `karton-config-extractor` | `somesota/karton-config-extractor` | [README](config-extractor/README.md) |
 
 The image tags are defined in `../compose.yaml` only.
 
@@ -25,7 +24,7 @@ All commands run from `cti-infra/mwdb`.
 |---|---|
 | `make lint` | Checks the Python code with ruff: lint rules and formatting. `make lint FIX=1` applies the fixes. Requires [uv](https://docs.astral.sh/uv/). |
 | `make lock` | Rewrites the `uv.lock` of each service from its `pyproject.toml`. Requires uv. |
-| `make build` | Builds the four images. |
+| `make build` | Builds the three images. |
 | `make test` | Runs the three test suites inside their images. The tests of `config-extractor/` need the package index; the others run without network. |
 | `make up-workers` | Recreates the services whose image or configuration changed. |
 | `make ps` | Prints the state of every service. |
@@ -65,17 +64,16 @@ All commands run from `cti-infra/mwdb`.
 
 ### 3.1 Karton tasks
 
-Karton routes a task by its headers. The four services consume `type=sample, stage=recognized`.
+Karton routes a task by its headers. The three services consume `type=sample, stage=recognized`.
 
 | Service | Additional headers required | Task sent |
 |---|---|---|
 | `karton-fingerprint` | `kind` = `runnable` or `dump` | `type=sample, stage=analyzed`; payload `attributes`: `imphash`, `authentihash`, `richhash`, `richpvhash`, `tlsh`, `pe_sections` |
 | `karton-yara` | `kind` = `runnable`, `dump`, `document` or `script` | `type=sample, stage=analyzed`; payload `attributes`: `yara_matches` |
-| `karton-config-extractor` | `kind=runnable`, `platform` = `win32` or `win64` | `type=config, family=config:<Family>`; payload `config`, `sample`, `parent` |
-| `karton-unpacker` | `kind=runnable`, `platform` = `win32` or `win64` | `type=sample, stage=analyzed` with payload `tags`; per child, `type=sample, kind=raw` with payload `sample`, `parent`, `extraction_level`, `unpack_chain`, `tags` |
+| `karton-config-extractor` | `kind=runnable`, `platform` = `win32` or `win64` | Per configuration, `type=config, family=config:<Family>`; payload `config`, `sample`, `parent`. From an unpacking module, `type=sample, stage=analyzed` with payload `tags`; per child, `type=sample, kind=raw` with payload `sample`, `parent`, `extraction_level`, `unpack_chain`, `tags` |
 
 A child sent as `kind=raw` returns to the classifier and is processed like an upload. `extraction_level` and
-`unpack_chain` prevent loops.
+`unpack_chain` prevent loops: a sample at `UNPACKER_MAX_DEPTH` gives no child.
 
 ### 3.2 Layout of a build folder
 
@@ -99,11 +97,11 @@ wrapper: the service and `uv` read them at run time for the environments of the 
 
 ### 3.3 Common properties
 
-- **Static analysis only.** A service reads the bytes of a sample. No service runs a sample. `karton-unpacker` calls
-  `upx -d` and `innoextract`, which decompress into a `noexec` tmpfs.
+- **Static analysis only.** A service reads the bytes of a sample. No service runs a sample. The unpacker modules of
+  `karton-config-extractor` call `upx -d` and `innoextract`, which decompress into a `noexec` tmpfs.
 - **Same confinement** (`x-karton-worker` in `compose.yaml`): uid 65534, read-only root filesystem, all capabilities
-  dropped, `no-new-privileges`, a network without a route to the outside. `karton-config-extractor` and
-  `karton-unpacker` are also attached to the `egress` network, to install the dependencies of their modules.
+  dropped, `no-new-privileges`, a network without a route to the outside. `karton-config-extractor` is
+  also attached to the `egress` network, to install the dependencies of its modules.
 - **No content in the images.** Rules and modules are read from `MODULES_DIR`, mounted read-only. A new rule or
   module requires no rebuild: `make yara` or `make reload-modules`.
 - **Fault isolation per sample.** A sample that cannot be processed is logged and skipped; the service keeps running.

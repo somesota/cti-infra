@@ -12,4 +12,4 @@ richpvhash, TLSH and the PE section table, and sends them to MWDB as attributes 
 
 Run the tests with `make test`, from `cti-infra/mwdb`.
 
-A sample larger than `MAX_SAMPLE_MB` megabytes (default 100, set from `MWDB_MAX_UPLOAD_MB`) is skipped.
+A sample larger than `MAX_SAMPLE_MB` megabytes (default 100, set from `MAX_SAMPLE_MB` in `.env`) is skipped.

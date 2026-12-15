@@ -6,8 +6,7 @@ read-only. It starts empty: MWDB works, and uploads get fingerprints only.
 ```
 modules/
 ├── yara/<LAB_ORG>/          your YARA rules; add public rule sets as other folders of yara/
-├── extractors/<LAB_ORG>/    your configuration extractors (MACO), one folder per family
-└── unpackers/<LAB_ORG>/     your unpackers (MACO), one folder per family
+└── extractors/<LAB_ORG>/    your configuration extractors and unpackers (MACO), one folder per family
 ```
 
 `make modules` creates these folders; `make up-workers` and `make yara` call it. After adding a

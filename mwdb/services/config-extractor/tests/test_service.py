@@ -24,6 +24,8 @@ GOOD_INPUT = b"SYNTH-OK " + b"harmless padding " * 10
 CHILD = b"toy child: harmless synthetic bytes for the unpacker template\n" * 4
 PACKED = b"TOYPACK1" + zlib.compress(CHILD)
 UNPACKER_ID = "somesota.toypack.toypack_maco_unpacker.ToyPackUnpacker"
+BOTH_INPUT = b"SYNTH-BOTH " + b"harmless padding " * 10
+BOTH_CHILD = b"synthetic child of the module that does both\n" * 4
 
 # One library load per module folder for the whole run: each load builds virtual environments.
 _load, _loaded = service.load_library, {}
@@ -34,15 +36,14 @@ service.load_library = lambda sources, work: (
 
 class ServiceTestCase(KartonTestCase):
     karton_class = service.ConfigExtractorKarton
-    role, modules = "extractor", EXTRACTORS
+    modules = EXTRACTORS
 
     def setUp(self):
         os.environ.update(
             {
-                "ROLE": self.role,
                 "CONFIG_EXTRACTOR_DIRS": str(self.modules),
                 "CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS": "5",
-                "CONFIG_EXTRACTOR_WORK_DIR": f"/work/{self.role}",
+                "CONFIG_EXTRACTOR_WORK_DIR": f"/work/{self.modules.name}",
             }
         )
         super().setUp()
@@ -66,7 +67,7 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(len(service.family_header("config:", "A" * 100)), 32)
 
 
-class ExtractorRoleTest(ServiceTestCase):
+class ConfigTest(ServiceTestCase):
     def test_every_matching_module_gives_a_config_task_and_a_failing_one_is_isolated(self):
         with self.assertLogs(self.karton.log, level="WARNING") as captured:
             results = self.run_sample(GOOD_INPUT)
@@ -125,11 +126,30 @@ class SizeLimitTest(ServiceTestCase):
         self.assertIn("skipped", captured.output[0])
 
 
-class UnpackerRoleTest(ServiceTestCase):
-    role, modules = "unpacker", UNPACKERS
+class BothTest(ServiceTestCase):
+    def test_one_module_gives_a_config_a_tag_task_and_a_child(self):
+        config_task, tag_task, child_task = self.run_sample(BOTH_INPUT)
+        self.assertEqual(config_task.headers["type"], "config")
+        self.assertEqual(config_task.headers["family"], "config:SyntheticBoth")
+        self.assertEqual(config_task.get_payload("config")["http"][0]["uri"], "http://c2.example.test/both.php")
+        self.assertNotIn("binaries", config_task.get_payload("config"))
+        self.assertEqual(config_task.get_resource("parent").sha256, hashlib.sha256(BOTH_INPUT).hexdigest())
+        self.assertEqual(tag_task.get_payload("tags"), ["packer:synthetic"])
+        self.assertEqual((child_task.headers["type"], child_task.headers["kind"]), ("sample", "raw"))
+        self.assertEqual(child_task.get_resource("sample").content, BOTH_CHILD)
+        self.assertEqual(child_task.get_payload("extraction_level"), 1)
+
+    def test_at_the_depth_limit_or_in_a_loop_the_config_is_still_sent_and_nothing_unpacked_is(self):
+        for payload in ({"extraction_level": 3}, {"unpack_chain": [hashlib.sha256(BOTH_INPUT).hexdigest()]}):
+            results = self.run_sample(BOTH_INPUT, **payload)
+            self.assertEqual([task.headers["type"] for task in results], ["config"])
+
+
+class UnpackTest(ServiceTestCase):
+    modules = UNPACKERS
 
     def test_a_child_goes_back_as_a_raw_sample_and_the_parent_is_tagged(self):
-        tag_task, child_task = self.run_sample(PACKED, properties={"k": "v"})
+        tag_task, child_task = self.run_sample(PACKED, properties={"k": "v"})  # no config task: only a verdict
         self.assertEqual(self.karton.library.parsers.keys(), {UNPACKER_ID})
         self.assertEqual((tag_task.headers["type"], tag_task.headers["stage"]), ("sample", "analyzed"))
         self.assertEqual(tag_task.get_payload("tags"), ["packer:toypack"])
@@ -144,7 +164,7 @@ class UnpackerRoleTest(ServiceTestCase):
             (child_task.get_payload("tags"), child_task.get_payload("properties")), (["unpacker:toypack"], {"k": "v"})
         )
 
-    def test_depth_limit_and_loops_stop_before_any_run(self):
+    def test_depth_limit_and_loops_send_nothing(self):
         self.assertEqual(self.run_sample(PACKED, extraction_level=3), [])
         self.assertEqual(self.run_sample(PACKED, unpack_chain=[hashlib.sha256(PACKED).hexdigest()]), [])
 

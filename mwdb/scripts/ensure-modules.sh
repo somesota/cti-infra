@@ -9,10 +9,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # The resolved settings come from Compose, the single source of truth for paths.
 read -r modules_dir lab_org < <(docker compose --profile reporter config --format json | python3 -I -c '
 import json, sys
-unpacker = json.load(sys.stdin)["services"]["karton-unpacker"]
-print(unpacker["volumes"][0]["source"].rsplit("/unpackers", 1)[0],
-      unpacker["environment"]["CONFIG_EXTRACTOR_DIRS"].rsplit("/", 1)[1])')
-for folder in "extractors/$lab_org" "unpackers/$lab_org" "yara/$lab_org"; do
+extractor = json.load(sys.stdin)["services"]["karton-config-extractor"]
+print(extractor["volumes"][0]["source"].rsplit("/extractors", 1)[0],
+      extractor["environment"]["CONFIG_EXTRACTOR_DIRS"].rsplit("/", 1)[1])')
+for folder in "extractors/$lab_org" "yara/$lab_org"; do
   [ -d "$modules_dir/$folder" ] || { mkdir -p "$modules_dir/$folder"; echo "created  $modules_dir/$folder"; }
 done
 echo "modules  $modules_dir (LAB_ORG=$lab_org)"

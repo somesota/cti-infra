@@ -1,5 +1,5 @@
-# Karton service around configextractor-py: runs MACO modules on classified executables, as extractor or as
-# unpacker (ROLE). Documentation: README.md
+# Karton service around configextractor-py: runs MACO modules on classified executables. A module may extract a
+# configuration, unpack children, or both: each result is handled by what it contains. Documentation: README.md
 
 import hashlib
 import logging
@@ -15,6 +15,7 @@ from karton.core import Karton, Resource, Task
 DEFAULT_REQUIREMENTS = Path(__file__).with_name("module-requirements.txt")
 READY_FILE = Path("/tmp/ready")  # the container healthcheck: the modules are loaded
 MAX_FAMILY_CHARACTERS = 32  # MWDB stores the config family in a String(32) column
+VERDICT_KEYS = ("unpacker", "parent_tags", "child_tags")  # in ``other``: it is an unpacker's verdict, not a config
 
 
 def copy_modules(sources: list[Path], work: Path) -> list[str]:
@@ -64,6 +65,12 @@ def family_header(prefix: str, family: Any) -> str:
     return re.sub(r"[^A-Za-z0-9._:-]", "_", f"{prefix}{name or 'unknown'}")[:MAX_FAMILY_CHARACTERS]
 
 
+def has_config(model: dict) -> bool:
+    """True when the model holds more than its family: any field, except an ``other`` that is an unpacker's verdict."""
+    verdict = any(key in (model.get("other") or {}) for key in VERDICT_KEYS)
+    return any(value for key, value in model.items() if key != "family" and not (key == "other" and verdict))
+
+
 def kill_leftovers(work: Path) -> None:
     """Kill module processes that outlived the run: at its timeout the library stops its worker, not the module."""
     for entry in Path("/proc").iterdir():
@@ -84,7 +91,6 @@ class ConfigExtractorKarton(Karton):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.role = os.environ.get("ROLE", "extractor")
         self.prefix = os.environ.get("CONFIG_EXTRACTOR_FAMILY_PREFIX", "config:")
         self.timeout = int(os.environ.get("CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS", "30"))
         self.max_depth = int(os.environ.get("UNPACKER_MAX_DEPTH", "3"))
@@ -96,9 +102,8 @@ class ConfigExtractorKarton(Karton):
         if self.library and not modules:
             raise SystemExit("module files found, but the library registered none (see its log lines above)")
         self.log.info(
-            "%s ready, role %s, %d module(s): %s",
+            "%s ready, %d module(s): %s",
             self.identity,
-            self.role,
             len(modules),
             ", ".join(modules) or "none, tasks are skipped",
         )
@@ -112,26 +117,32 @@ class ConfigExtractorKarton(Karton):
         if (sample.size or 0) > self.max_bytes:
             self.log.warning("%s skipped: %d bytes, limit %d", sample.sha256, sample.size, self.max_bytes)
             return
-        if self.role == "unpacker" and (level >= self.max_depth or sample.sha256 in chain):
-            self.log.info(
-                "%s skipped: depth %d (limit %d) or already in its own chain", sample.sha256, level, self.max_depth
-            )
-            return
+        may_unpack = level < self.max_depth and sample.sha256 not in chain
         with sample.download_temporary_file() as handle:
             results = self.library.run_parsers(handle.name, timeout=self.timeout).get("MACO", [])
         kill_leftovers(self.work)
         for result in results:
             model = result.get("config") or {}
             binaries = model.pop("binaries", [])
+            other = model.get("other") or {}
             if result.get("exception"):
                 error = str(result["exception"]).strip()[-300:]
                 self.log.warning("%s: %s failed: %s", sample.sha256, result["id"], error)
-            elif self.role == "unpacker":
-                self.send_children(
-                    task, sample, result["id"], model.get("other") or {}, binaries, level, chain + [sample.sha256]
-                )
-            elif any(value for key, value in model.items() if key != "family"):
+                continue
+            if has_config(model):
                 self.send_config(task, sample, result, model)
+            if not binaries and not other.get("parent_tags"):
+                continue  # the module unpacked nothing
+            if may_unpack:
+                self.send_children(task, sample, result["id"], other, binaries, level, chain + [sample.sha256])
+            else:
+                self.log.info(
+                    "%s: %s: nothing unpacked is sent: depth %d (limit %d) or already in its own chain",
+                    sample.sha256,
+                    result["id"],
+                    level,
+                    self.max_depth,
+                )
 
     def send_config(self, task: Task, sample: Any, result: dict, model: dict) -> None:
         """One config object in MWDB: ``sample`` is the original upload, ``parent`` the file that was read."""
