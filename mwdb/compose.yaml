@@ -196,10 +196,10 @@ services:
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
-      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
-      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
-    # Room for a sample in /tmp plus its in-memory copy.
-    tmpfs: ["/tmp:size=160m,mode=1777"]
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 1000).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-1000}"
+    # Room for a sample in /tmp plus its in-memory copy. The tmpfs counts in mem_limit.
+    tmpfs: ["/tmp:size=1100m,mode=1777"]
     depends_on:
       karton-system:
         condition: service_healthy
@@ -211,7 +211,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
-    mem_limit: 1g
+    mem_limit: 4g
 
   # YARA classification of runnable/dump/document/script samples. The rules are NOT in the image: scripts/compile-yara.sh
   # compiles MODULES_DIR/yara with this same image into ./yara-compiled/rules.yarc (mounted read-only), then restarts the service.
@@ -226,14 +226,14 @@ services:
       KARTON_REDIS_HOST: karton-redis
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
-      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
-      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 1000).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-1000}"
       KARTON_YARA_RULES: /compiled/rules.yarc
       KARTON_YARA_TIMEOUT_SECONDS: "60"
     volumes:
       - ${YARA_COMPILED_DIR:-./yara-compiled}:/compiled:ro
-    # Room for a sample in /tmp.
-    tmpfs: ["/tmp:size=160m,mode=1777"]
+    # Room for a sample in /tmp. The tmpfs counts in mem_limit.
+    tmpfs: ["/tmp:size=1100m,mode=1777"]
     depends_on:
       karton-system:
         condition: service_healthy
@@ -245,7 +245,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    mem_limit: 1g
+    mem_limit: 3g
 
   # Config extractor: thin Karton wrapper of configextractor-py (services/config-extractor). It runs the extractors and
   # the unpackers: a module may give a configuration, children, or both. The modules are NOT in the image:
@@ -273,8 +273,8 @@ services:
       KARTON_S3_ADDRESS: http://karton-minio:9000
       KARTON_S3_BUCKET: karton
       KARTON_IDENTITY: karton.config-extractor
-      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 100).
-      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-100}"
+      # Larger samples are stored but not analysed here (MAX_SAMPLE_MB megabytes; tmpfs and mem_limit are sized for 1000).
+      MAX_SAMPLE_MB: "${MAX_SAMPLE_MB:-1000}"
       CONFIG_EXTRACTOR_DIRS: /extractors/${LAB_ORG:-somesota}
       # The library builds the modules' virtual environments in /work with uv at every start (needs the package index).
       CONFIG_EXTRACTOR_WORK_DIR: /work
@@ -288,14 +288,14 @@ services:
       # Per module and per sample. Sized for the unpackers; an extractor ends long before.
       CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS: "300"
       UNPACKER_MAX_DEPTH: "3"
-      UNPACKER_MAX_INPUT_BYTES: "${MAX_SAMPLE_MB:-100}000000"
-      UNPACKER_MAX_CHILD_BYTES: "${MAX_SAMPLE_MB:-100}000000"
+      UNPACKER_MAX_INPUT_BYTES: "${MAX_SAMPLE_MB:-1000}000000"
+      UNPACKER_MAX_CHILD_BYTES: "${MAX_SAMPLE_MB:-1000}000000"
     init: true
     volumes:
       - ${MODULES_DIR:-./modules}/extractors:/extractors:ro
       - karton_extractor_work:/work
     # Input (Karton download) + the library's copy + the module's copy + children (128 MB total cap) + innoextract output.
-    tmpfs: ["/tmp:size=512m,mode=1777,noexec,nosuid,nodev"]
+    tmpfs: ["/tmp:size=4g,mode=1777,noexec,nosuid,nodev"]
     pids_limit: 256
     cpus: 2
     depends_on:
@@ -310,7 +310,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 300s
-    mem_limit: 1536m
+    mem_limit: 8g
 
   mwdb:
     image: certpl/mwdb:v2.18.0
