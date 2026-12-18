@@ -185,7 +185,7 @@ The settings are in `.env`. None is a secret.
 |---|---|---|
 | `STACK_NAME` | `somesota-mwdb` | Compose project name. It names the containers and the volumes: a new value starts an empty stack. |
 | `MWDB_BIND_ADDRESS`, `MWDB_WEB_PORT` | `127.0.0.1`, `8081` | address and port of the web interface on the host |
-| `MWDB_MAX_UPLOAD_MB` | `1000` | Largest upload MWDB accepts, in megabytes. nginx and MWDB refuse a larger request (the file plus a few hundred bytes of form data). `karton-classifier` reads a whole sample into memory: its `mem_limit` in `compose.yaml` is sized for 1000 and must be raised before this value. |
+| `MWDB_MAX_UPLOAD_MB` | `1000` | Largest upload MWDB accepts, in megabytes. nginx and MWDB refuse a larger request (the file plus a few hundred bytes of form data). `karton-classifier` and `karton-mwdb-reporter` read a whole sample into memory: their `mem_limit` in `compose.yaml` is sized for 1000 and must be raised before this value. |
 | `MAX_SAMPLE_MB` | `100` | Largest sample the three lab services analyse, in megabytes. A larger upload is stored and classified only; the unpacker modules also skip a larger child. The temporary space (`tmpfs`) and the memory (`mem_limit`) of these services in `compose.yaml` are sized for 100: they must be raised before this value. |
 | `MODULES_DIR` | `./modules` | content folder, absolute path |
 | `LAB_ORG` | `somesota` | name of the lab's subfolders in the content folder |

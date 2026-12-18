@@ -180,7 +180,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
-    mem_limit: 512m
+    # The reporter reads the whole sample into memory, like the classifier: sized for MWDB_MAX_UPLOAD_MB=1000.
+    mem_limit: 3g
 
   # Fingerprints (imphash, authentihash, richhash, richpvhash, tlsh, pe_sections) of classified executables. Same profile as the
   # reporter: a result task with no reporter bound is dropped by karton-system, so the two start together (step 2).
