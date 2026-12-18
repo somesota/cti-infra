@@ -6,7 +6,7 @@ unpacking, configuration extraction. The analysis is static: no service runs a s
 
 ## 1. Quick start
 
-Requirements: Docker Engine with Compose v2, GNU make, Python 3 (standard library only), about 4 GB of memory.
+Requirements: Docker Engine with Compose v2, GNU make, Python 3 (standard library only), about 4 GB of memory (more while a large sample is analysed: see `MAX_SAMPLE_MB`, section 3.5).
 
 ```bash
 make install
@@ -186,7 +186,7 @@ The settings are in `.env`. None is a secret.
 | `STACK_NAME` | `somesota-mwdb` | Compose project name. It names the containers and the volumes: a new value starts an empty stack. |
 | `MWDB_BIND_ADDRESS`, `MWDB_WEB_PORT` | `127.0.0.1`, `8081` | address and port of the web interface on the host |
 | `MWDB_MAX_UPLOAD_MB` | `1000` | Largest upload MWDB accepts, in megabytes. nginx and MWDB refuse a larger request (the file plus a few hundred bytes of form data). `karton-classifier` and `karton-mwdb-reporter` read a whole sample into memory: their `mem_limit` in `compose.yaml` is sized for 1000 and must be raised before this value. |
-| `MAX_SAMPLE_MB` | `100` | Largest sample the three lab services analyse, in megabytes. A larger upload is stored and classified only; the unpacker modules also skip a larger child. The temporary space (`tmpfs`) and the memory (`mem_limit`) of these services in `compose.yaml` are sized for 100: they must be raised before this value. |
+| `MAX_SAMPLE_MB` | `1000` | Largest sample the three lab services analyse, in megabytes. A larger upload is stored and classified only; the unpacker modules also skip a larger child. The temporary space (`tmpfs`) and the memory (`mem_limit`) of these services in `compose.yaml` are sized for 1000: they must be raised before this value. A sample near the limit takes about 11 GB of memory across the services while it is analysed; on a smaller host, lower this value. |
 | `MODULES_DIR` | `./modules` | content folder, absolute path |
 | `LAB_ORG` | `somesota` | name of the lab's subfolders in the content folder |
 | `CONFIG_EXTRACTOR_FAMILY_PREFIX` | `config:` | prefix of config families and of their tags. An empty value removes it; the tags can then collide with family tags set by an analyst. |

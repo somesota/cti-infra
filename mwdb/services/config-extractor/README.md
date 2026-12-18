@@ -66,7 +66,7 @@ For each sample the library runs every module whose rule matches, in its environ
 | `CONFIG_EXTRACTOR_WORK_DIR` | `/work` | writable folder for the copy of the modules and their environments |
 | `CONFIG_EXTRACTOR_FAMILY_PREFIX` | `config:` | prefix of the config family; empty = no prefix |
 | `CONFIG_EXTRACTOR_PARSER_TIMEOUT_SECONDS` | 30 (300 in compose, for the unpackers) | per module and per sample |
-| `MAX_SAMPLE_MB` | 100 | a larger sample is skipped; set from `MAX_SAMPLE_MB` in `.env` |
+| `MAX_SAMPLE_MB` | 100 | a larger sample is skipped; `compose.yaml` sets it from `MAX_SAMPLE_MB` in `.env` (1000) |
 | `UNPACKER_MAX_DEPTH` | 3 | no child of a sample at this depth |
 | `UV_CACHE_DIR`, `UV_OVERRIDE` | set in compose and in the image | read by `uv` |
 | `CONFIG_EXTRACTOR_RESOLVE_DEAD_DROPS`, `UNPACKER_<NAME>_<LIMIT>` | | read by the modules, not by the service |

@@ -26,7 +26,7 @@ at `/compiled`.
 
 | Variable (compose `environment`) | Default | Meaning |
 |---|---|---|
-| `MAX_SAMPLE_MB` | `100` | a larger sample is skipped; set from `MAX_SAMPLE_MB` in `.env` |
+| `MAX_SAMPLE_MB` | `100` | a larger sample is skipped; `compose.yaml` sets it from `MAX_SAMPLE_MB` in `.env` (1000) |
 | `KARTON_YARA_RULES` | `/compiled/rules.yarc` | the compiled rules |
 | `KARTON_YARA_TIMEOUT_SECONDS` | `60` | per-file watchdog; on timeout the scan is killed and the sample gets no attribute |
 

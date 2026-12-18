@@ -180,8 +180,9 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
-    # The reporter reads the whole sample into memory, like the classifier: sized for MWDB_MAX_UPLOAD_MB=1000.
-    mem_limit: 3g
+    # The reporter reads the whole sample into memory, once per result task: sized for MWDB_MAX_UPLOAD_MB=1000
+    # (measured: 3.0 GiB for a 773 MB sample).
+    mem_limit: 5g
 
   # Fingerprints (imphash, authentihash, richhash, richpvhash, tlsh, pe_sections) of classified executables. Same profile as the
   # reporter: a result task with no reporter bound is dropped by karton-system, so the two start together (step 2).
@@ -211,6 +212,7 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    # Measured: 2.3 GiB for a 773 MB sample.
     mem_limit: 4g
 
   # YARA classification of runnable/dump/document/script samples. The rules are NOT in the image: scripts/compile-yara.sh
@@ -245,7 +247,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
-    mem_limit: 3g
+    # Measured: 0.9 GiB for a 773 MB sample.
+    mem_limit: 2g
 
   # Config extractor: thin Karton wrapper of configextractor-py (services/config-extractor). It runs the extractors and
   # the unpackers: a module may give a configuration, children, or both. The modules are NOT in the image:
@@ -310,7 +313,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 300s
-    mem_limit: 8g
+    # Measured: 3.2 GiB for a 773 MB sample (the tmpfs counts in it).
+    mem_limit: 6g
 
   mwdb:
     image: certpl/mwdb:v2.18.0
