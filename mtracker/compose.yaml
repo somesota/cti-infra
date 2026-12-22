@@ -1,0 +1,228 @@
+# mtracker (CERT Polska) run by hand: the web interface, a reporter, and a tracker worker that is off by default.
+# The upstream scheduler is not part of this stack: no run starts by itself, and nothing here watches MWDB.
+#
+# Who may reach what:
+#   mtracker-tracker   the only service that runs a module. Network `internal` only: its single way out is mtracker-gate.
+#                      Profile "armed": started by `make run` (one run) or `make arm`, never by `make up`.
+#   mtracker-gate      forwards to the SOCKS5 proxies of the proxy file and to nothing else. The only service with egress.
+#   mtracker-web, mtracker-reporter   reach MWDB through its Docker network. They never contact a C2.
+#
+# Settings (no secret): .env, from .env.example.           Secrets: secrets/*.env, mode 600, made by scripts/generate_env.py.
+# Content (never committed): MODULES_DIR holds the tracker modules, mounted read-only. Default: ./modules.
+name: ${STACK_NAME:-somesota-mtracker}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# One image for every role (services/mtracker): the command is the mode.
+x-mtracker: &mtracker
+  image: somesota/mtracker:0.1.0
+  restart: unless-stopped
+  user: "65534:65534"
+  read_only: true
+  tmpfs: ["/tmp:size=64m,mode=1777,noexec,nosuid,nodev"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *default-logging
+
+# Settings of upstream mtracker, read from the environment (SECTION_KEY). DATABASE_URL and MWDB_TOKEN come from secrets/.
+x-mtracker-environment: &mtracker-environment
+  REDIS_HOST: mtracker-redis
+  LOG_DIR: /logs
+  MTRACKER_MODULES_DIR: /modules
+  MTRACKER_TASK_TIMEOUT: "${TASK_TIMEOUT:-900}"
+  # The proxy list comes from the gate: every proxy mtracker knows is a port of the gate.
+  PROXY_METHOD: url
+  PROXY_URL: http://mtracker-gate:8000/proxies.json
+  # Required by upstream, used by nothing here: `make fetch` always names its proxy.
+  PROXY_DEFAULT: zz
+  MWDB_URL: "${MWDB_URL:-http://127.0.0.1:8081}"
+  MWDB_API_URL_OVERRIDE: "${MWDB_API_URL:-http://mwdb:8080/api}"
+
+services:
+  mtracker-postgres:
+    image: postgres:17.2
+    restart: unless-stopped
+    env_file: secrets/db.env
+    environment:
+      POSTGRES_DB: mtracker
+      POSTGRES_USER: mtracker
+      # POSTGRES_PASSWORD comes from secrets/db.env
+    volumes:
+      - mtracker_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mtracker -d mtracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging: *default-logging
+
+  # Run queue. No persistence and no password: it holds only runs that wait, on a network without route to the outside.
+  mtracker-redis:
+    image: redis:8.10.1
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+    cap_drop: [ALL]
+    cap_add: [SETPCAP, SETUID, SETGID, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *default-logging
+
+  # Applies the upstream SQL migrations that are missing, then exits.
+  mtracker-migrate:
+    <<: *mtracker
+    restart: "no"
+    command: ["migrate"]
+    env_file: secrets/db.env
+    depends_on:
+      mtracker-postgres:
+        condition: service_healthy
+    networks: [internal]
+    mem_limit: 128m
+
+  # The tracker's only way out: one port per proxy of the proxy file, forwarded to that proxy and to nothing else.
+  mtracker-gate:
+    <<: *mtracker
+    command: ["gate"]
+    # The proxy file. Its PROXY_* variables go to this service only.
+    env_file: ${PROXIES_FILE:-./secrets/proxies.env}
+    networks: [internal, egress, lab]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 10s
+    mem_limit: 128m
+
+  # Web interface and API. No login: published on loopback only. It queues runs; it never executes one.
+  mtracker-web:
+    <<: *mtracker
+    build:
+      context: ./services/mtracker
+    command: ["web"]
+    env_file: [secrets/db.env, secrets/mwdb.env]
+    environment: *mtracker-environment
+    volumes:
+      - ${MODULES_DIR:-./modules}:/modules:ro
+      - mtracker_logs:/logs
+    depends_on:
+      mtracker-migrate:
+        condition: service_completed_successfully
+      mtracker-redis:
+        condition: service_healthy
+      mtracker-gate:
+        condition: service_healthy
+    networks: [internal, mwdb]
+    ports:
+      # Loopback by default. To also listen on a LAN address, use compose.lan.example.yaml (never 0.0.0.0).
+      - "${MTRACKER_BIND_ADDRESS:-127.0.0.1}:${MTRACKER_WEB_PORT:-8082}:5000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/api/heartbeat/', timeout=4)"]
+      interval: 15s
+      timeout: 6s
+      retries: 10
+      start_period: 20s
+    mem_limit: 512m
+
+  # Uploads to MWDB what a run returned (queue "report"). It loads no module, so it never speaks to a C2.
+  mtracker-reporter:
+    <<: *mtracker
+    command: ["reporter"]
+    env_file: [secrets/db.env, secrets/mwdb.env]
+    environment: *mtracker-environment
+    volumes:
+      - mtracker_logs:/logs
+    depends_on:
+      mtracker-migrate:
+        condition: service_completed_successfully
+      mtracker-redis:
+        condition: service_healthy
+    networks: [internal, mwdb]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'reporter' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    # A result is held in memory while it is uploaded.
+    mem_limit: 1g
+
+  # The worker that runs the modules (queue "track"): the only service that contacts a C2, through the gate.
+  # Profile "armed" keeps it off: `make run` starts it for one run, `make arm` until `make disarm`.
+  # restart "no": a reboot or a restart of Docker always leaves it off. It holds no MWDB key.
+  mtracker-tracker:
+    <<: *mtracker
+    profiles: ["armed"]
+    restart: "no"
+    command: ["tracker"]
+    env_file: secrets/db.env
+    environment: *mtracker-environment
+    volumes:
+      - ${MODULES_DIR:-./modules}:/modules:ro
+      - mtracker_logs:/logs
+    depends_on:
+      mtracker-redis:
+        condition: service_healthy
+      mtracker-gate:
+        condition: service_healthy
+    networks: [internal]
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if b'tracker' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    pids_limit: 256
+    mem_limit: 1g
+
+  # `make lab-test` only: a local SOCKS5 proxy and a fake C2, on a network without route to the outside.
+  mtracker-lab-socks:
+    <<: *mtracker
+    profiles: ["lab"]
+    restart: "no"
+    command: ["lab-socks"]
+    networks: [lab]
+    mem_limit: 128m
+
+  mtracker-lab-c2:
+    <<: *mtracker
+    profiles: ["lab"]
+    restart: "no"
+    command: ["lab-c2"]
+    networks: [lab]
+    mem_limit: 128m
+
+networks:
+  # No route to the outside. The tracker is on this network only.
+  internal:
+    internal: true
+  # Internet egress. Only the gate joins it.
+  egress:
+    driver: bridge
+  # Lab network of `make lab-test`, no route to the outside. The gate joins it to reach the local SOCKS5 proxy;
+  # the tracker does not, so it reaches the fake C2 through the gate or not at all.
+  lab:
+    internal: true
+  # The network of the MWDB stack (mwdb/), which must be running. It is not internal: the web interface and the
+  # reporter can reach the internet through it.
+  mwdb:
+    external: true
+    name: ${MWDB_NETWORK:-somesota-mwdb_default}
+
+volumes:
+  mtracker_postgres_data:
+  mtracker_logs:

@@ -4,10 +4,14 @@ Two Docker Compose stacks for malware analysis on one machine: an MWDB sample re
 and an OpenCTI knowledge base. Each stack is independent and driven by `make`. The analysis is static: no service
 runs a sample. The repository holds no sample, no secret and no analysis data.
 
+A third, optional stack, mtracker, contacts the C2 server of a configuration stored in MWDB. It does so only when
+the operator starts a run by hand.
+
 | Stack | Content | Memory | Address |
 |---|---|---|---|
 | [`mwdb/`](mwdb/README.md) | MWDB, Karton, and four services that add fingerprints, YARA matches, unpacked children and extracted configurations to every upload | about 4 GB | `http://127.0.0.1:8081` |
 | [`opencti/`](opencti/README.md) | OpenCTI with its worker, MITRE ATT&CK pinned to one release, and a STIX importer that requires approval of each import | about 8 GB | `http://127.0.0.1:8080` |
+| [`mtracker/`](mtracker/README.md) | Optional. mtracker without its scheduler: one run against a C2 per `make run`, through a SOCKS5 proxy, results in MWDB. Needs `mwdb/` | about 1 GB | `http://127.0.0.1:8082` |
 
 ## 1. Quick start
 
@@ -21,7 +25,8 @@ make -C opencti install
 ```
 
 Each command creates the settings and the secrets of its stack, starts the services and prints their state. Either
-stack can be installed without the other. The commands can be run again after a failure: no step overwrites an
+stack can be installed without the other. The optional mtracker stack is installed the same way, after `mwdb/`
+([mtracker/README.md](mtracker/README.md)). The commands can be run again after a failure: no step overwrites an
 existing file, key or volume.
 
 | Stack | Address | Account |
@@ -64,6 +69,9 @@ No target removes a volume.
 | `mwdb/` | `make build`, `make test`, `make lint`, `make lock` | Development of the four lab services ([mwdb/services/README.md](mwdb/services/README.md)). |
 | `opencti/` | `make queues`, `make counts` | Messages waiting for the worker; objects per type in the knowledge base. |
 | `opencti/` | `make attack` | Applies the ATT&CK release set in `.env`. |
+| `mtracker/` | `make track`, `make bots`, `make run` | Register a configuration of MWDB; list the bots; one run of one bot against its C2. |
+| `mtracker/` | `make arm`, `make disarm` | Start and stop the worker that executes the runs queued in the web interface. |
+| `mtracker/` | `make proxies`, `make reload-modules`, `make lab-test` | Apply the proxy file; make the tracker modules live; prove the chain with a local fake C2. |
 
 The full reference of a stack is its README. Section 3 details the commands for diagnosis, keys and updates.
 
@@ -128,11 +136,13 @@ A renewed key replaces the previous one at once, in a file of `secrets/` with mo
 cti-infra/
 ├── mwdb/        MWDB + Karton stack: compose.yaml, Makefile, scripts/, services/ (source of the four lab images)
 ├── opencti/     OpenCTI stack: compose.yaml, Makefile, scripts/
+├── mtracker/    optional mtracker stack: compose.yaml, Makefile, scripts/, services/ (source of its image), lab/
 └── LICENSE      MIT License
 ```
 
 A stack folder is self-contained: its compose file, its Makefile, its settings and its secrets. No file is shared
-between stacks, and no stack depends on the other at run time.
+between stacks. `mwdb/` and `opencti/` do not depend on each other at run time; `mtracker/` joins the Docker network
+of `mwdb/` and needs it running.
 
 ### 4.2 Branches
 
@@ -160,6 +170,8 @@ No link between a workspace and the stacks is automatic: section 2.3 lists the s
   No secret is a command argument or a value in a compose file.
 - **Network exposure.** Published ports are bound to `127.0.0.1`. `compose.lan.example.yaml` adds one LAN address.
   Binding `0.0.0.0` is not supported.
+- **Contact with a C2.** Only the tracker of `mtracker/` connects to malicious infrastructure, only through the
+  proxies of its proxy file, and only for a run the operator started.
 - **Pinning.** Images are pinned by tag or digest, Python packages by version and hash.
 - **Confinement.** Workers run as a non-root user, with a read-only root filesystem and no capability.
 - **Operation.** Every operator action is a `make` target that can be run again. No target removes data.
@@ -169,12 +181,13 @@ No link between a workspace and the stacks is automatic: section 2.3 lists the s
 ### 4.5 Licence and credits
 
 This repository is under the MIT License (`LICENSE`). The licence covers what is written here: the
-compose files, the Makefiles, the scripts and the four `somesota/karton-*` services. Every other component is an
+compose files, the Makefiles, the scripts, the four `somesota/karton-*` services and the entry point of the
+`somesota/mtracker` image. Every other component is an
 upstream image or package and belongs to its authors, under its own licence.
 
 | Component | Owner |
 |---|---|
-| MWDB (`certpl/mwdb`, `mwdb-web`), Karton (`karton-system`, `karton-classifier`, `karton-mwdb-reporter`) | CERT Polska |
+| MWDB (`certpl/mwdb`, `mwdb-web`), Karton (`karton-system`, `karton-classifier`, `karton-mwdb-reporter`), mtracker | CERT Polska |
 | OpenCTI platform, worker and connectors | Filigran |
 | MITRE ATT&CK data | The MITRE Corporation |
 | configextractor-py and Maco, the engine and model of the extraction services | Canadian Centre for Cyber Security |

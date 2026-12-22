@@ -1,0 +1,9 @@
+# Optional: also publish the web interface on one LAN address, next to the loopback binding of compose.yaml.
+# Copy to compose.override.yaml (Compose loads it automatically) and set the address. Never 0.0.0.0.
+# The web interface has no login and no TLS: whoever reaches this address can queue runs and read results.
+# Queued runs execute only while the tracker is armed (README, section 2.4). Put a reverse proxy with
+# authentication in front for anything wider than a trusted LAN.
+services:
+  mtracker-web:
+    ports:
+      - "192.0.2.10:${MTRACKER_WEB_PORT:-8082}:5000"   # replace 192.0.2.10 with this host's LAN address

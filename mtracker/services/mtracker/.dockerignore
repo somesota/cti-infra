@@ -1,0 +1,9 @@
+# Context of this build is mtracker/services/mtracker only; keep local files out of it.
+.env
+*.env
+.git
+*.md
+*.bak.*
+__pycache__/
+tests/
+.venv/

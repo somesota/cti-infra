@@ -1,0 +1,3 @@
+# Packages the pinned upstream commit needs but does not list in its requirements.txt.
+# six: imported by a dependency of the web interface; without it the web service fails at start.
+six==1.17.0
