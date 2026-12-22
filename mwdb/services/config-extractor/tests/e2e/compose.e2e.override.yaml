@@ -1,0 +1,11 @@
+# TEST ONLY. Adds the throwaway module folder to the running config extractor, read-only.
+# Use (from cti-infra/mwdb):  docker compose -f compose.yaml -f services/config-extractor/tests/e2e/compose.e2e.override.yaml --profile reporter up -d --no-deps --wait karton-config-extractor
+# Remove (plain recreate): docker compose --profile reporter up -d --no-deps --wait --force-recreate karton-config-extractor
+# The root is named labtest, not e2e: a folder below a root must not contain the root's name (README, troubleshooting).
+# Paths are relative to the FIRST -f file (compose.yaml), hence ./services/...
+services:
+  karton-config-extractor:
+    environment:
+      CONFIG_EXTRACTOR_DIRS: /extractors/${LAB_ORG:-somesota}:/extractors-e2e/labtest
+    volumes:
+      - ./services/config-extractor/tests/e2e/extractors:/extractors-e2e/labtest:ro

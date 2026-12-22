@@ -1,0 +1,27 @@
+# nginx site of mwdb-web. Replaces the template of the certpl/mwdb-web image (same content) to add the two timeouts:
+# MWDB hashes and stores a large upload before it answers, which can exceed the 60 s nginx allows by default.
+# Compare with /etc/nginx/templates/default.conf.template of the image when its tag changes.
+server {
+    listen       80;
+    server_name  mwdb-web;
+    root         /usr/share/nginx/html;
+
+    client_max_body_size ${NGINX_MAX_UPLOAD_SIZE};
+
+    location /api/ {
+        proxy_pass ${PROXY_BACKEND_URL}/api/;
+        proxy_set_header  X-Real-IP $remote_addr;
+        proxy_set_header  X-Forwarded-For $remote_addr;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+    }
+
+    location = /api {
+        absolute_redirect off;
+        return 301 /api/;
+    }
+
+    location / {
+        try_files $uri /index.html =404;
+    }
+}

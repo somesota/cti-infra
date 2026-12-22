@@ -1,0 +1,4 @@
+# The default content folder (MODULES_DIR). What you put here is yours and is never committed.
+*
+!.gitignore
+!README.md

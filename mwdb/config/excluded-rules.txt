@@ -1,0 +1,10 @@
+# Rule files left out of rules.yarc by scripts/compile-yara.sh. One path per line, relative to MODULES_DIR/yara;
+# the files themselves stay untouched. Re-enable: delete the line, `make yara`.
+UnProtect/Detect QEMU Registry Artifacts/rule.txt                # Qemu_Detection
+UnProtect/Detect VirtualBox Registry Artifacts/rule.txt          # VBox_Detection
+UnProtect/Detect Interrupts 2/rule.txt                           # Detect_Interrupt
+UnProtect/Detect RDTSC Check/rule.txt                            # Detect_RDTSC
+UnProtect/Detect XOR Encoded Malicious Patterns/rule.txt         # XOR_hunt
+UnProtect/Detect Parent Process Identification/rule.txt          # ParentProcessEvasion
+UnProtect/Detect Process Kill Techniques/rule.txt                # UNPROTECT_disable_process
+UnProtect/Detect GetForegroundWindow Usage/rule.txt              # UNPROTECT_Possible_GetForegroundWindow_Evasion

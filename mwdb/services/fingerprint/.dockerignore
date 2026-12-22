@@ -1,0 +1,9 @@
+# Context of this build is mwdb/services/fingerprint only; keep local files out of it.
+.env
+*.env
+.git
+*.md
+*.bak.*
+__pycache__/
+tests/
+.venv/

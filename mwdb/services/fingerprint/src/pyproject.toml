@@ -1,0 +1,25 @@
+# Project file of the tool. The tool does not depend on Karton and is usable on its own: see README.md.
+[project]
+name = "fingerprint"
+description = "Fingerprints of a file: TLSH, and for a PE imphash, authentihash, Rich hashes and section table"
+dynamic = ["version"]  # read from VERSION in fingerprint.py
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "lief==1.0.0",  # authentihash
+    "pefile==2024.8.26",  # imphash, section table
+    "py-tlsh==4.12.1",  # TLSH; no wheel for Linux, needs a C++ compiler and cmake at installation
+]
+
+[project.scripts]
+fingerprint = "fingerprint:main"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "fingerprint.py"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["fingerprint.py"]

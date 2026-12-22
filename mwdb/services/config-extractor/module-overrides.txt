@@ -1,0 +1,3 @@
+# Versions uv forces in every module environment, whatever a dependency asks for (UV_OVERRIDE).
+# malduck pins pefile==2019.4.18; the lab's modules need a current pefile.
+pefile==2024.8.26
