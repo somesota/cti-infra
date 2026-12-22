@@ -71,7 +71,8 @@ example. After a change run `make reload-modules`: it restarts the web interface
 
 | Rule | Reason |
 |---|---|
-| The key in `trackers`, `FAMILY` in the class, the family of the configuration in MWDB and the field `"type"` of its JSON are the same text, case included | mtracker finds the module with the MWDB family when you register and with `"type"` when it runs. `make track` refuses a configuration where they differ. |
+| The key in `trackers` and `FAMILY` in the class are the family of the configuration in MWDB, without its prefix, case ignored: `vidarstealer` for `config:VidarStealer` | The stack finds the module with the MWDB family; the configuration needs no field `"type"`. The prefix is `CONFIG_FAMILY_PREFIX` in `.env`. Two keys that differ only by case match nothing. |
+| A configuration that has a field `"type"` names the same module with it | Upstream runs the module named by `"type"`. `make track` refuses a configuration where the family and `"type"` name two modules. |
 | The MWDB type of the configuration is `static` | mtracker refuses the others. |
 | Every connection uses `self.proxy_dict` (or `self.used_proxy`) | The tracker has no other route: a direct connection fails. |
 | `run()` returns `BotResult.WORKING` without `CONTINUE` | One C2 per run: the run stops at the first C2 that answers. |
@@ -120,8 +121,8 @@ No target removes a volume of the stack.
 |---|---|
 | `make check`: the Docker network does not exist | Start the MWDB stack (`make -C ../mwdb up`), or set `MWDB_NETWORK` in `.env` to `<STACK_NAME of mwdb/.env>_default`. |
 | `make track`: MWDB did not answer the request | The key of `secrets/mwdb.env` is missing or wrong, or MWDB is stopped. After a change of the key: `make up`. |
-| `make track`: no module for its family | The family of the configuration in MWDB is not a key of `trackers` (section 2.3), or `make reload-modules` was not run. |
-| `make track`: the field `"type"` differs from the family | The extractor that produced the configuration must write `"type"` with the MWDB family. |
+| `make track`: no module for its family | No key of `trackers` is the family of the configuration without its prefix (section 2.3), or `make reload-modules` was not run. |
+| `make track`: the field `"type"` differs from the family | The configuration names another module than its MWDB family does: its extractor must write `"type"` with the family, or no `"type"`. |
 | `make track` or the web interface: no proxies configured | `secrets/proxies.env` has no proxy, or `make proxies` was not run. |
 | A bot is `crashed` after `make run` | The log printed by `make run` holds the error: a module error, or the upload to MWDB was refused (key, capabilities). |
 | A bot stays `inprogress` | Its run was cut (`make disarm`, timeout). `make run BOT=<bot>` starts a new one. |

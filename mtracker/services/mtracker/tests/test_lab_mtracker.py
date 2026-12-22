@@ -9,7 +9,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
-from lab_mtracker import ctl, fetch, gate, labnet
+from lab_mtracker import ctl, fetch, gate, labnet, modules
 
 
 class ProxyFile(unittest.TestCase):
@@ -98,15 +98,41 @@ class RegistrationChecks(unittest.TestCase):
 
     def test_reports_each_mismatch(self):
         self.assertIn("'dynamic'", self.problems(type="dynamic")[0])
-        self.assertIn("no module", self.problems(family="Danabot", config_dict={"type": "Danabot"})[0])
-        self.assertIn('"type"', self.problems(config_dict={"c2": [], "botnet": "5"})[0])
+        self.assertIn("no module", self.problems(family="config:other", config_dict={"type": "other"})[0])
+        self.assertIn('"type"', self.problems(config_dict={"type": "other", "c2": [], "botnet": "5"})[0])
         self.assertIn("['botnet']", self.problems(config_dict={"type": "danabot", "c2": []})[0])
+
+    def test_accepts_a_maco_configuration_of_the_mwdb_stack(self):
+        self.assertEqual(self.problems(family="config:DanaBot", config_dict={"family": "DanaBot", "c2": [], "botnet": "5"}), [])
+        self.assertIn("['botnet']", self.problems(family="config:DanaBot", config_dict={"family": "DanaBot", "c2": []})[0])
 
     def test_hash_argument(self):
         self.assertEqual(ctl.hash_argument(" " + "AB" * 32), "ab" * 32)
         for value in ("abc", "g" * 64, "ab" * 32 + "; id"):
             with self.assertRaises(Exception):
                 ctl.hash_argument(value)
+
+
+class ModuleOfAFamily(unittest.TestCase):
+    NAMES = {"vidarstealer": 1, "Remus": 2, "dup": 3, "DUP": 4}
+
+    def test_exact_text_wins_then_prefix_and_case_are_ignored(self):
+        self.assertEqual(modules.module_name("vidarstealer", self.NAMES), "vidarstealer")
+        self.assertEqual(modules.module_name("config:VidarStealer", self.NAMES), "vidarstealer")
+        self.assertEqual(modules.module_name("REMUS", self.NAMES), "Remus")
+        self.assertEqual(modules.module_name("DUP", self.NAMES), "DUP")
+
+    def test_no_match(self):
+        for family in ("config:Dup", "config:other", "other:vidarstealer", "", None, ["vidarstealer"]):
+            self.assertIsNone(modules.module_name(family, self.NAMES), family)
+
+    def test_family_map_answers_for_mwdb_families(self):
+        available = modules.FamilyMap({"vidarstealer": "module"})
+        self.assertIn("config:VidarStealer", available)
+        self.assertEqual(available["config:VidarStealer"], "module")
+        self.assertNotIn("config:other", available)
+        with self.assertRaises(KeyError):
+            available["config:other"]
 
 
 class ResultPrinter(unittest.TestCase):

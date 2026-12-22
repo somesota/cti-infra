@@ -33,6 +33,8 @@ x-mtracker-environment: &mtracker-environment
   REDIS_HOST: mtracker-redis
   LOG_DIR: /logs
   MTRACKER_MODULES_DIR: /modules
+  # Prefix of the config families in MWDB, dropped to find the module of a configuration (config:VidarStealer).
+  MTRACKER_FAMILY_PREFIX: "${CONFIG_FAMILY_PREFIX-config:}"
   MTRACKER_TASK_TIMEOUT: "${TASK_TIMEOUT:-900}"
   # The proxy list comes from the gate: every proxy mtracker knows is a port of the gate.
   PROXY_METHOD: url

@@ -2,7 +2,7 @@
 
     modules           the families of the content folder and the fields each module requires
     proxies           load the gate's proxy list into mtracker, print the proxies (never a password)
-    config HASH       print the configuration HASH of MWDB as JSON (input of `fetch`)
+    config HASH       print the configuration HASH of MWDB as JSON, with its module as "type" (input of `fetch`)
     track HASH        check the configuration HASH of MWDB, then register it: one tracker, one bot per proxy country
     bots              list the bots
     enqueue BOT       queue one run of the bot BOT (nothing runs until a tracker worker takes it)
@@ -62,18 +62,21 @@ def mwdb_config(config_hash: str):
 
 def check_config(config, families: dict) -> list[str]:
     """Reasons why mtracker could not run this MWDB configuration. Empty list: it can."""
+    from lab_mtracker.modules import module_name
+
     problems = []
     content = config.config_dict
+    module = module_name(config.family, families)
     if config.type != "static":
         problems.append(f"its MWDB type is {config.type!r}: mtracker only tracks 'static' configurations")
-    if config.family not in families:
+    if module is None:
         problems.append(f"no module for its family {config.family!r} (modules: {', '.join(sorted(families)) or 'none'}); "
-                        "the name must match exactly")
-    if content.get("type") != config.family:
-        problems.append(f"its JSON field \"type\" is {content.get('type')!r}, its MWDB family is {config.family!r}: "
-                        "the worker finds the module with \"type\", so both must be equal")
-    elif config.family in families:
-        missing = [name for name in families[config.family].CRITICAL_PARAMS if name not in content]
+                        "a module matches a family without its prefix, case ignored")
+    elif content.get("type") and module_name(content["type"], families) != module:
+        problems.append(f"its JSON field \"type\" is {content['type']!r}, its MWDB family is {config.family!r}: "
+                        f"the worker would not run the module {module!r}")
+    else:
+        missing = [name for name in families[module].CRITICAL_PARAMS if name not in content]
         if missing:
             problems.append(f"it lacks the fields {missing} required by the module")
     return problems
@@ -104,9 +107,15 @@ def command_config(options) -> int:
     config = mwdb_config(options.hash)
     if config is None:
         return fail(f"MWDB has no configuration {options.hash} that this key can read")
-    for problem in check_config(config, load_families()):
+    from lab_mtracker.modules import module_name
+
+    families = load_families()
+    for problem in check_config(config, families):
         print(f"warning: {problem}", file=sys.stderr)
-    json.dump(config.config_dict, sys.stdout)
+    # What a bot of this configuration would get: its MWDB hash, and the module to run when it names none.
+    content = {**config.config_dict, "_id": options.hash}
+    content.setdefault("type", module_name(config.family, families) or config.family)
+    json.dump(content, sys.stdout)
     return 0
 
 
@@ -114,7 +123,10 @@ def command_track(options) -> int:
     config = mwdb_config(options.hash)
     if config is None:
         return fail(f"MWDB has no configuration {options.hash} that this key can read")
-    problems = check_config(config, load_families())
+    from lab_mtracker.modules import module_name
+
+    families = load_families()
+    problems = check_config(config, families)
     if problems:
         print(f"configuration {options.hash} was not registered:", file=sys.stderr)
         for problem in problems:
@@ -125,7 +137,8 @@ def command_track(options) -> int:
         reason = answer.get("error") if isinstance(answer, dict) else answer
         return fail(f"mtracker refused the configuration (HTTP {status}): {reason}")
     status, bots = call("GET", f"/api/trackers/{answer['trackerId']}/bots")
-    print(f"tracker {answer['trackerId']} ({'new' if answer['new'] else 'already registered'}), family {config.family}")
+    print(f"tracker {answer['trackerId']} ({'new' if answer['new'] else 'already registered'}), family {config.family}, "
+          f"module {module_name(config.family, families)}")
     for bot in bots or []:
         print(f"  bot {bot['botId']}  proxy country {bot['proxyCountry']}")
     print("nothing has run: start one run with `make run BOT=<bot>`")

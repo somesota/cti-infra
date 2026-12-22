@@ -36,7 +36,7 @@ def main(mode: str, arguments: list[str]) -> int:
     options = parser.parse_args(arguments)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
 
-    from lab_mtracker.modules import load_trackers
+    from lab_mtracker.modules import load_trackers, module_name
 
     trackers = load_trackers()
     from mtracker import utils
@@ -47,9 +47,9 @@ def main(mode: str, arguments: list[str]) -> int:
     except ValueError as error:
         print(f"error: stdin is not a JSON configuration ({error})", file=sys.stderr)
         return 2
-    family = config.get("type")
-    if family not in trackers:
-        print(f"error: no module for the configuration type {family!r} (modules: {', '.join(sorted(trackers)) or 'none'})", file=sys.stderr)
+    family = module_name(config.get("type"), trackers)
+    if family is None:
+        print(f"error: no module for the configuration type {config.get('type')!r} (modules: {', '.join(sorted(trackers)) or 'none'})", file=sys.stderr)
         return 1
     module_class = trackers[family]
     missing = [name for name in module_class.CRITICAL_PARAMS if name not in config]
@@ -62,6 +62,7 @@ def main(mode: str, arguments: list[str]) -> int:
         return 1
     proxy = Proxy.deserialize(random.choice(candidates))
     config.setdefault("_id", utils.config_dhash(config))
+    config["type"] = family
 
     result = module_class(config=config, used_proxy=proxy.connection_string, state={}).execute_task()
     tree = result.results.to_dict_recursive()

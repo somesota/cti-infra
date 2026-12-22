@@ -7,7 +7,7 @@ The list is read once: restart the service after a module change (`make reload-m
 """
 import logging
 
-from lab_mtracker.modules import load_trackers
+from lab_mtracker.modules import FamilyMap, load_trackers
 
 
 def main(mode: str, arguments: list[str]) -> int:
@@ -16,12 +16,11 @@ def main(mode: str, arguments: list[str]) -> int:
 
     from mtracker import model, server
 
-    server.AVAILABLE_MODULES = {
-        family: model.TrackerModule(
-            family=family, critical_params=tracker.CRITICAL_PARAMS, proxy_whitelist=tracker.PROXY_WHITELIST
-        )
+    # FamilyMap: upstream looks a configuration's MWDB family up here when it is registered (config:VidarStealer).
+    server.AVAILABLE_MODULES = FamilyMap(
+        (family, model.TrackerModule(family=family, critical_params=tracker.CRITICAL_PARAMS, proxy_whitelist=tracker.PROXY_WHITELIST))
         for family, tracker in trackers.items()
-    }
+    )
     logging.info("modules: %s", ", ".join(sorted(server.AVAILABLE_MODULES)) or "none")
     server.app.run(host="0.0.0.0", port=5000, debug=False)
     return 0

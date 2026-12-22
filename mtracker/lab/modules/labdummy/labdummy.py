@@ -13,7 +13,7 @@ from mtracker.bot import CNC, BotModule, BotResult
 
 
 class LabDummy(BotModule):
-    # Must equal the key in trackers and the "type" field of the configuration.
+    # The key in trackers: the family of the configuration in MWDB, without its prefix (mtracker/README.md, 2.3).
     FAMILY = "labdummy"
     CRITICAL_PARAMS = ["c2"]
 
